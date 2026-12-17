@@ -74,11 +74,7 @@ def is_url(source):
 
 def read_pointer(source):
     """The publication index: a URL under the host, or a file in the local source directory."""
-    if is_url(source):
-        req = urllib.request.Request(f"{source.rstrip('/')}/{POINTER}", headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.load(r)
-    return json.loads((Path(source) / POINTER).read_text())
+    return read_json(f"{source.rstrip('/')}/{POINTER}" if is_url(source) else str(Path(source) / POINTER))
 
 
 def generation(pointer, source):
@@ -110,14 +106,54 @@ def warehouse_congresses(con, prefix):
     return sorted(int(c) for (c,) in rows if c.isdigit())
 
 
+def read_json(location):
+    """A JSON document at a URL (fetched with this script's User-Agent: Cloudflare refuses urllib's default) or a path."""
+    if is_url(location):
+        req = urllib.request.Request(location, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    return json.loads(Path(location).read_text())
+
+
+_manifests = {}
+
+
+def table_members(entry, prefix, name):
+    """[(key, congress), ...] for a table the pointer lists as partitioned, or None for a single-file table. Pointers
+    before December 2026 list a partitioned table's files inline ("members", each with its partition); later ones name
+    a generation-wide member manifest ("memberManifest", members.json beside the tables) whose object keys carry the
+    partition in the path (bill_sections/congress=119/part-000000.parquet)."""
+    table = (entry.get("tables") or {}).get(name, {})
+    if table.get("members"):
+        return [(m["key"], str(m.get("partition", {}).get("congress"))) for m in table["members"]]
+    manifest = table.get("memberManifest")
+    if not manifest:
+        return None
+    location = f"{prefix}/{manifest['key']}"
+    if location not in _manifests:
+        _manifests[location] = read_json(location)
+    stem = name.removesuffix(".parquet") + "/"
+    members = []
+    for m in _manifests[location].get("members", []):
+        key = m.get("objectKey") or m.get("key") or ""
+        if not key.startswith(stem):
+            continue
+        congress = (m.get("partition") or {}).get("congress")
+        if congress is None:
+            congress = next((part.split("=", 1)[1] for part in key.split("/") if part.startswith("congress=")), None)
+        members.append((key, str(congress)))
+    return members
+
+
 def table_files(entry, prefix, name, congresses):
     """The Parquet files of one table, as a SQL list literal. A table the pointer lists as partitioned by Congress
     (bill_sections is, one member per Congress) is read from the members for the Congresses asked for only; any other
     table is the one file <prefix>/<name>. None when a partitioned table has no member for those Congresses."""
-    members = (entry.get("tables") or {}).get(name, {}).get("members")
-    if not members:
+    members = table_members(entry, prefix, name)
+    if members is None:
         return f"['{prefix}/{name}']"
-    keys = [m["key"] for m in members if str(m.get("partition", {}).get("congress")) in {str(c) for c in congresses}]
+    wanted = {str(c) for c in congresses}
+    keys = [key for key, congress in members if congress in wanted]
     return "[" + ", ".join(f"'{prefix}/{k}'" for k in keys) + "]" if keys else None
 
 

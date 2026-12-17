@@ -194,6 +194,23 @@ class CollectWarehouse(unittest.TestCase):
         self.collect(data)
         self.assertTrue((data / "118" / "warehouse.json").exists())
 
+    def test_member_manifest_pointer_reads_the_same_sections(self):
+        """Pointers from December 2026 on name a members.json manifest instead of listing a table's files inline."""
+        source = self.tmp / "source-manifest"
+        shutil.copytree(self.source, source)
+        pointer = json.loads((source / "publication.v2.json").read_text())
+        table = pointer["families"]["bill-family"]["tables"]["bill_sections.parquet"]
+        members = table.pop("members")
+        table["memberManifest"] = {"key": "members.json"}
+        (source / "publication.v2.json").write_text(json.dumps(pointer))
+        (source / PREFIX / "members.json").write_text(json.dumps({"format": "spicy-artifact-members", "members": [
+            {"objectKey": "bill_versions.parquet", "role": "table"},
+            *({"objectKey": m["key"], "role": "table"} for m in members)]}))
+        data = self.tmp / "data-manifest"
+        subprocess.run([sys.executable, "-m", "bill_delay.collect_warehouse", "--source", str(source),
+                        "--data-dir", str(data), "--congress", "118,119"], check=True, capture_output=True, text=True, cwd=APP)
+        self.assertEqual(read(data / "119" / "versions.csv"), self.versions)
+
     def test_delays_py_runs_on_the_output(self):
         # delays.py reads this output alone: lags from the printed date to last_summary_update_date, sizes from versions.csv
         subprocess.run([sys.executable, "-m", "bill_delay.delays", "--data-dir", str(self.data), "--as-of", "2026-11-06"], cwd=APP,
