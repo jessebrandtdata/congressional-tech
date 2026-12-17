@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   headerMetrics, binLags, filterRecords, monthlySeries, cumulativeSeries, cumulativeSize, measureOptions, histogramMax, dateBounds, longestLags, oldestWaiting, billLabel, billUrl, ordinal, exportName, toCsv, typeOptions, congressLabel, defaultCongress, mergeCongresses, allCongressesLabel,
+  unitMetrics, unitOptions, weightedMedian,
 } from './metrics.ts';
 
 const rec = (o) => ({ type: 'hr', number: '1', stage: 'introduced', text_date: '2025-01-10',
@@ -378,4 +379,44 @@ test('binLags leaves negative lags out instead of folding them into the first bi
   const bins = binLags([rec({ lag_days: -40 }), rec({ lag_days: 3 }), rec({ lag_days: 35 })], 30);
   assert.equal(bins.length, 2);
   assert.deepEqual(bins.map((b) => b.count), [1, 1]);
+});
+
+test('unitMetrics in bills is the bill counts and lag statistics', () => {
+  const rs = [rec({ number: '1', lag_days: 10, characters: 100 }), rec({ number: '2', lag_days: 30, characters: 900 }), rec({ number: '3', characters: 50 })];
+  const m = unitMetrics(rs, 'bills');
+  assert.deepEqual([m.total, m.summarized, m.waiting, m.lagMean, m.lagMedian, m.lagMax], [3, 2, 1, 20, 20, 30]);
+});
+
+test('unitMetrics in a size measure sums sizes and weights the lags by them', () => {
+  const rs = [rec({ number: '1', lag_days: 10, characters: 100 }), rec({ number: '2', lag_days: 30, characters: 900 }),
+    rec({ number: '3', characters: 50 }), rec({ number: '4', lag_days: 500, characters: null }),
+    rec({ number: '1', stage: 'reported', characters: 70 })];
+  const m = unitMetrics(rs, 'characters');
+  assert.equal(m.total, 1120);
+  assert.equal(m.summarized, 1000);
+  assert.equal(m.waiting, 50); // the reported version of bill 1 is not waiting: its bill has a summary
+  assert.equal(m.reported, 70);
+  assert.equal(m.lagMean, (10 * 100 + 30 * 900) / 1000);
+  assert.equal(m.lagMedian, 30); // 900 of the 1,000 characters waited 30 days
+  assert.equal(m.lagMax, 30); // bill 4 has no size, so its 500 days are not counted
+  assert.equal(m.unmeasured, 1);
+});
+
+test('weightedMedian takes the first value where the running weight reaches half', () => {
+  assert.equal(weightedMedian([]), null);
+  assert.equal(weightedMedian([[1, 1], [5, 1], [100, 1]]), 5);
+  assert.equal(weightedMedian([[1, 10], [5, 1], [100, 1]]), 1);
+});
+
+test('binLags and monthlySeries count a size measure, leaving out versions without one', () => {
+  const rs = [rec({ number: '1', lag_days: 5, characters: 100 }), rec({ number: '2', lag_days: 6, characters: 20 }),
+    rec({ number: '3', lag_days: 40, characters: null }), rec({ number: '4', characters: 7, text_date: '2025-02-01' })];
+  assert.deepEqual(binLags(rs, 30, 'characters'), [{ from: 0, to: 30, count: 120 }]);
+  assert.deepEqual(binLags(rs, 30).map((b) => b.count), [2, 1]);
+  assert.deepEqual(monthlySeries(rs, 'characters'), [{ month: '2025-01', summarized: 120, waiting: 0 }, { month: '2025-02', summarized: 0, waiting: 7 }]);
+});
+
+test('unitOptions puts bills first, then the measures the data has', () => {
+  assert.deepEqual(unitOptions([['sections', 'characters']]), [['bills', 'Bills'], ['characters', 'Characters'], ['sections', 'Sections']]);
+  assert.deepEqual(unitOptions([[]]), [['bills', 'Bills']]);
 });

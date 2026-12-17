@@ -1,7 +1,7 @@
 /** The Bill Delay Tracker's charts, as inline SVG: lag histogram, monthly share and the
  *  two cumulative charts. Each draws in a fixed 920-unit-wide viewBox, so an export is the same file at any width. */
 import type { ReactNode } from 'react';
-import { binLags, headerMetrics, histogramMax, type DateRange, type DelayRecord } from './metrics.ts';
+import { BILLS, binLags, histogramMax, unitMetrics, type DateRange, type DelayRecord, type Unit } from './metrics.ts';
 import {
   bandScale, dateTicks, fmt, fmtPercent, fmtPercent1, fmtShort, isoDay, linearScale, monthName, ruleLabels, stepArea, stepPath,
 } from './scales.ts';
@@ -13,6 +13,11 @@ export const GOLD = '#eec05e'; // --ctdc-gold
 const INK = '#1b1b1b'; // --ctdc-ink
 const MUTED = '#565c65'; // --ctdc-ink-muted
 const W = 920;
+
+/** The unit a chart counts, set bold wherever its text names it, so every chart says what it counts. */
+export function U({ children }: { children: ReactNode }) {
+  return <tspan className="bd-unit">{children}</tspan>;
+}
 
 function Title({ children, y = 18 }: { children: ReactNode; y?: number }) {
   return <text x={0} y={y} className="bd-chart-title">{children}</text>;
@@ -53,12 +58,13 @@ function Legend({ x, y }: { x: number; y: number }) {
 }
 
 /** Lag in days, in fixed-width bins, with the bills still waiting as one gold bar on the same scale. */
-export function Histogram({ records, width, includeWaiting }: { records: DelayRecord[]; width: number; includeWaiting: boolean }) {
-  const bins = binLags(records, width);
+export function Histogram({ records, width, includeWaiting, unit = BILLS }: { records: DelayRecord[]; width: number; includeWaiting: boolean; unit?: Unit }) {
+  const bins = binLags(records, width, unit);
   if (bins.length === 0) return <p className="dash-status">No summarized bills in this view.</p>;
-  const m = headerMetrics(records);
+  const m = unitMetrics(records, unit);
+  const yFormat = histogramMax(bins, includeWaiting ? m.waiting : 0) >= 1e6 ? fmtShort : fmt;
   const negative = records.filter((r) => r.lag_days !== null && r.lag_days < 0).length;
-  const H = 320, left = 56, right = 16, top = 36, bottom = 56;
+  const H = 320, left = 76, right = 16, top = 36, bottom = 56;
   const keys: (number | 'waiting')[] = [...bins.map((_, i) => i), ...(includeWaiting ? ['waiting' as const] : [])];
   const x = bandScale(keys, [left, W - right], 0.12);
   const y = linearScale(histogramMax(bins, includeWaiting ? m.waiting : 0), [H - bottom, top], 6);
@@ -73,16 +79,17 @@ export function Histogram({ records, width, includeWaiting }: { records: DelayRe
   return (
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Histogram of lag in days" className="bd-chart">
       <Title y={13}>
-        {`Days from the printed date to CRS summary, ${width}-day bins (n=${fmt(m.n)} summarized, ${fmt(m.waiting)} still waiting${negative ? `; ${fmt(negative)} dated before the printed date, not binned` : ''})`}
+        <U>{unit[0].toUpperCase() + unit.slice(1)}</U>
+        {` by days from the printed date to CRS summary, ${width}-day bins (${fmt(m.summarized)} summarized, ${fmt(m.waiting)} still waiting${negative ? `; ${fmt(negative)} bills dated before the printed date, not binned` : ''})`}
       </Title>
-      <YAxis scale={y} left={left} format={fmt} />
+      <YAxis scale={y} left={left} format={yFormat} />
       {bins.map((b, i) => (
         <g key={b.from}>
           <rect x={x(i)} y={y(b.count)} width={x.bandwidth} height={y(0) - y(b.count)} fill={BLUE} rx={2}>
-            <title>{`${binLabel(b)} days: ${fmt(b.count)} bills (${fmtPercent1(m.n ? b.count / m.n : 0)} of summarized)`}</title>
+            <title>{`${binLabel(b)} days: ${fmt(b.count)} ${unit} (${fmtPercent1(m.summarized ? b.count / m.summarized : 0)} of summarized)`}</title>
           </rect>
           {x.bandwidth >= 18 && b.count > 0 && (
-            <text x={x(i) + x.bandwidth / 2} y={y(b.count) - 4} textAnchor="middle" className="bd-chart-label">{fmt(b.count)}</text>
+            <text x={x(i) + x.bandwidth / 2} y={y(b.count) - 4} textAnchor="middle" className="bd-chart-label">{yFormat(b.count)}</text>
           )}
           {i % every === 0 && (!includeWaiting || bins.length - i >= every) && (
             <text x={x(i) + x.bandwidth / 2} y={H - bottom + 14} textAnchor="middle" className="dash-axis-text bd-small">{binLabel(b)}</text>
@@ -92,9 +99,9 @@ export function Histogram({ records, width, includeWaiting }: { records: DelayRe
       {includeWaiting && (
         <g>
           <rect x={x('waiting')} y={y(m.waiting)} width={x.bandwidth} height={y(0) - y(m.waiting)} fill={GOLD} rx={2}>
-            <title>{`still waiting: ${fmt(m.waiting)}`}</title>
+            <title>{`still waiting: ${fmt(m.waiting)} ${unit}`}</title>
           </rect>
-          <text x={x('waiting') + x.bandwidth} y={y(m.waiting) - 4} textAnchor="end" className="bd-chart-label">{fmt(m.waiting)}</text>
+          <text x={x('waiting') + x.bandwidth} y={y(m.waiting) - 4} textAnchor="end" className="bd-chart-label">{yFormat(m.waiting)}</text>
           <text x={x('waiting') + x.bandwidth / 2} y={H - bottom + 14} textAnchor="middle" className="dash-axis-text bd-small">waiting</text>
         </g>
       )}
@@ -106,13 +113,13 @@ export function Histogram({ records, width, includeWaiting }: { records: DelayRe
         <text key={l.text} x={l.x} y={top - 10} textAnchor={l.anchor} className="bd-chart-label">{l.text}</text>
       ))}
       <text x={(left + W - right) / 2} y={H - 14} textAnchor="middle" className="bd-chart-label">lag in days</text>
-      <YLabel y={(top + H - bottom) / 2}>bills</YLabel>
+      <YLabel y={(top + H - bottom) / 2}><U>{unit}</U></YLabel>
     </svg>
   );
 }
 
 /** By month the text was printed: the share of that month's bills with a summary, the selected dates shaded. */
-export function MonthlyShare({ series, range }: { series: { month: string; summarized: number; waiting: number }[]; range: DateRange | null }) {
+export function MonthlyShare({ series, range, unit = BILLS }: { series: { month: string; summarized: number; waiting: number }[]; range: DateRange | null; unit?: Unit }) {
   if (series.length === 0) return null;
   const left = 76, right = 16, topY = 40, topH = 170, H = topY + topH + 60;
   const x = bandScale(series.map((s) => s.month), [left, W - right], 0.18);
@@ -123,14 +130,14 @@ export function MonthlyShare({ series, range }: { series: { month: string; summa
   const yearEvery = Math.max(1, Math.ceil(32 / (x.step * 12)));
   const axisY = topY + topH + 14;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Share of bills with a CRS summary, by month the text was printed" className="bd-chart">
-      <Title>By month the text was printed: share with a CRS summary.</Title>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Share of ${unit} with a CRS summary, by month the text was printed`} className="bd-chart">
+      <Title>{'By month the text was printed: share of '}<U>{unit}</U>{' with a CRS summary.'}</Title>
       {inside.length > 0 && (
         <rect x={x(inside[0].month) - half} y={topY} width={x(inside[inside.length - 1].month) + x.bandwidth + half - (x(inside[0].month) - half)}
           height={topH + 34} fill={MUTED} fillOpacity={0.15} />
       )}
       <YAxis scale={y} left={left} format={fmtPercent} />
-      <YLabel y={topY + topH / 2}>Share of that month&apos;s bills</YLabel>
+      <YLabel y={topY + topH / 2}>{'Share of that month\'s '}<U>{unit}</U></YLabel>
       <Legend x={W - right - 190} y={6} />
       {series.map((s, i) => {
         const total = s.summarized + s.waiting || 1;
@@ -139,7 +146,7 @@ export function MonthlyShare({ series, range }: { series: { month: string; summa
         const yearMark = (s.month.endsWith('-01') && year % yearEvery === 0) || (showMonths && i === 0);
         return (
           <g key={s.month}>
-            <title>{`${s.month}: ${fmt(s.summarized)} summarized, ${fmt(s.waiting)} waiting`}</title>
+            <title>{`${s.month}: ${fmt(s.summarized)} ${unit} summarized, ${fmt(s.waiting)} waiting`}</title>
             <rect x={x(s.month)} y={topY} width={x.bandwidth} height={y(1 - s.waiting / total) - topY} fill={GOLD} />
             <rect x={x(s.month)} y={y(s.summarized / total)} width={x.bandwidth} height={topY + topH - y(s.summarized / total)} fill={BLUE} />
             {showMonths && <text x={cx} y={axisY} textAnchor="middle" className="dash-axis-sub">{monthName(s.month)}</text>}
@@ -153,12 +160,13 @@ export function MonthlyShare({ series, range }: { series: { month: string; summa
 }
 
 /** Two running totals over time as step lines, the gap between them (the backlog) shaded gold. */
-export function Cumulative({ series, keys, labels, title, yLabel, note = '' }: {
+export function Cumulative({ series, keys, labels, title, label, yLabel, note = '' }: {
   series: Record<string, number | string>[];
   keys: [string, string];
   labels: [string, string];
-  title: string;
-  yLabel: string;
+  title: ReactNode;
+  label: string;
+  yLabel: ReactNode;
   note?: string;
 }) {
   if (series.length === 0) return null;
@@ -174,7 +182,7 @@ export function Cumulative({ series, keys, labels, title, yLabel, note = '' }: {
   const xs = dates.map(x);
   const last = series.length - 1;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} className="bd-chart">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} className="bd-chart">
       <Title>{title}</Title>
       {note && <Note>{note}</Note>}
       <YAxis scale={y} left={left} format={yFormat} />

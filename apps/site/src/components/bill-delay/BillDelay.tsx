@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   allCongressesLabel, billLabel, billUrl, congressLabel, cumulativeSeries, cumulativeSize,
-  dateBounds, defaultCongress, exportName, filterRecords, headerMetrics, longestLags, measureOptions, mergeCongresses,
+  dateBounds, defaultCongress, exportName, filterRecords, longestLags, measureOptions, mergeCongresses, unitMetrics, unitOptions, BILLS,
   monthlySeries, oldestWaiting, ordinal, toCsv, typeOptions, type CongressEntry, type DateRange, type DelayRecord,
 } from './metrics.ts';
-import { Cumulative, Histogram, MonthlyShare } from './charts.tsx';
+import { Cumulative, Histogram, MonthlyShare, U } from './charts.tsx';
 import { cardNumber, dayName, fmt } from './scales.ts';
 import { exportCsv, exportPng, exportSvg } from './export.ts';
 
@@ -44,7 +44,7 @@ const usable = (entries: CongressEntry[]) => entries.filter((e) => (e.comparison
 /** The range if it is usable (not inverted), else null. */
 const activeRange = (r: DateRange): DateRange | null => ((r.from || r.to) && !(r.from && r.to && r.from > r.to) ? r : null);
 
-function StatTile({ label, value, note, exact }: { label: string; value: string; note?: string; exact?: string }) {
+function StatTile({ label, value, note, exact }: { label: ReactNode; value: string; note?: string; exact?: string }) {
   return (
     <div className="dash-stat">
       <span className="dash-stat-label">{label}</span>
@@ -77,10 +77,9 @@ export default function BillDelay() {
   const [loading, setLoading] = useState<{ label: string; done: number; total: number } | null>(null);
   const [type, setType] = useState('all');
   const [range, setRange] = useState<DateRange>({ from: null, to: null });
-  const [measure, setMeasure] = useState<string | null>(null);
+  const [unit, setUnit] = useState<string>(BILLS);
   const [width, setWidth] = useState(30);
   const [includeWaiting, setIncludeWaiting] = useState(true);
-  const [cumUnit, setCumUnit] = useState('bills');
   const docs = useRef(new Map<string, CongressDoc>());
 
   useEffect(() => {
@@ -122,8 +121,8 @@ export default function BillDelay() {
         if (!current) return;
         const records = mergeCongresses(entries.map((e, i) => [e.congress, loaded[i]]));
         const measureLists = loaded.map((d) => d.measures ?? []);
-        const measures = measureOptions(measureLists);
-        setMeasure((m) => (measures.some(([v]) => v === m) ? m : measures[0]?.[0] ?? null));
+        const units = unitOptions(measureLists);
+        setUnit((u) => (units.some(([v]) => v === u) ? u : BILLS));
         setType((t) => (typeOptions(records).some(([v]) => v === t) ? t : 'all'));
         const { min, max } = dateBounds(records);
         const keep = (d: string | null) => (d && min && max && d >= min && d <= max ? d : null);
@@ -157,23 +156,20 @@ export default function BillDelay() {
   const label = pooled ? allCongressesLabel(view.entries) : congressLabel(view.entries[0]);
   const bounds = dateBounds(records);
   const measures = measureOptions(view.measureLists);
-  const word = (measure || 'size').toLowerCase();
-  const m = headerMetrics(introduced, measure);
-  const reported = headerMetrics(allEditions).reported;
+  const units = unitOptions(view.measureLists);
+  // every number, chart and the tables' size column count in this one unit; the page names it, bold, wherever it is used
+  const m = unitMetrics(introduced, unit, allEditions);
+  const sized = unit !== BILLS;
+  const Unit = ({ cap = false }: { cap?: boolean }) => <span className="bd-unit">{cap ? unit[0].toUpperCase() + unit.slice(1) : unit}</span>;
   const active = activeRange(range);
   const scope = active
     ? active.from && active.to ? `${dayName(active.from)} – ${dayName(active.to)}` : active.from ? `from ${dayName(active.from)}` : `to ${dayName(active.to!)}`
     : pooled ? 'All Congresses' : entry?.ended ? 'Whole Congress' : 'Congress to date';
-  const nameFor = (kind: string) => exportName(kind, { congress: view.key, type, range }, view.asOf);
-  // the cumulative chart counts bills or one size measure, picked on the chart; a measure this view lacks falls back to bills
-  const unitOptions: [string, string][] = [['bills', 'Bills'], ...measures];
-  const unit = unitOptions.some(([v]) => v === cumUnit) ? cumUnit : 'bills';
-  const unitWord = unit.toLowerCase();
-  const sizeSeries = unit === 'bills' ? [] : cumulativeSize(introduced, unit);
+  const nameFor = (kind: string) => exportName(sized ? `${kind}-${unit}` : kind, { congress: view.key, type, range }, view.asOf);
+  const sizeSeries = sized ? cumulativeSize(introduced, unit) : [];
   const unmeasured = sizeSeries.length ? sizeSeries[sizeSeries.length - 1].versionsWithoutSize : 0;
   const billText = (r: DelayRecord) => billLabel(r.type, r.number) + (pooled ? ` (${ordinal(r.congress ?? '')})` : '');
-  const sizeCell = (r: DelayRecord) => (measure === null || r[measure] == null ? '–' : fmt(Number(r[measure])));
-  const sizeHead = measure ? measure[0].toUpperCase() + measure.slice(1) : 'Size';
+  const sizeCell = (r: DelayRecord) => (r[unit] == null ? '–' : fmt(Number(r[unit])));
 
   const csv = (which: 'longest-lags' | 'oldest-waiting') => {
     const lags = which === 'longest-lags';
@@ -220,13 +216,13 @@ export default function BillDelay() {
             onChange={(e) => setRange((r) => ({ ...r, to: e.target.value || null }))} />
         </label>
         <button type="button" className="bd-clear" onClick={() => setRange({ from: null, to: null })}>Clear date filters</button>
-        {measures.length > 1 && (
-          <label className="dash-filter">
-            <span className="dash-filter-label">Bill size in</span>
-            <select value={measure ?? ''} onChange={(e) => setMeasure(e.target.value)}>
-              {measures.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-            </select>
-          </label>
+        {units.length > 1 && (
+          <div className="bd-units" role="radiogroup" aria-label="Count in">
+            {units.map(([v, t]) => (
+              <button key={v} type="button" role="radio" aria-checked={unit === v} className={unit === v ? 'is-active' : undefined}
+                onClick={() => setUnit(v)}>{t}</button>
+            ))}
+          </div>
         )}
       </form>
 
@@ -239,14 +235,14 @@ export default function BillDelay() {
       {error && <p className="dash-status bd-error" role="alert">{`Could not load the data (${error}).`}</p>}
 
       <div className="dash-kpis bd-dim">
-        {m.sizeCounted
-          ? <StatTile label={`${word} of bill text`} value={cardNumber(m.sizeTotal)} exact={fmt(m.sizeTotal)}
-              note={`${fmt(m.sizeCounted)} of ${fmt(m.versions)} introduced versions measured`} />
-          : <StatTile label={`${word} of bill text`} value="–" note="no parsed text for these bills" />}
-        <StatTile label="bills summarized" value={fmt(m.summarized)} note={`${fmt(m.waiting)} still waiting`} />
-        <StatTile label="reported by committee" value={fmt(reported)} note="bills with a committee-reported version" />
-        <StatTile label="mean lag (days)" value={fmt(m.lagMean)} note={`n=${fmt(m.n)}`} />
-        <StatTile label="median lag (days)" value={fmt(m.lagMedian)} />
+        <StatTile label={sized ? <><Unit /> of introduced text</> : <><Unit /> with text printed</>}
+          value={cardNumber(m.total)} exact={fmt(m.total)}
+          note={sized ? (m.unmeasured ? `${fmt(m.versions - m.unmeasured)} of ${fmt(m.versions)} versions have parsed text` : undefined) : undefined} />
+        <StatTile label={<><Unit /> summarized</>} value={cardNumber(m.summarized)} exact={fmt(m.summarized)} note={`${fmt(m.waiting)} still waiting`} />
+        <StatTile label={<><Unit /> reported by committee</>} value={cardNumber(m.reported)} exact={fmt(m.reported)}
+          note={sized ? 'in committee-reported versions' : 'bills with a committee-reported version'} />
+        <StatTile label="mean lag (days)" value={fmt(m.lagMean)} note={sized ? `weighted by ${unit}` : `n=${fmt(m.summarized)}`} />
+        <StatTile label="median lag (days)" value={fmt(m.lagMedian)} note={sized ? `weighted by ${unit}` : undefined} />
         <StatTile label="max lag (days)" value={fmt(m.lagMax)} />
       </div>
       {view.summaryBefore > 0 && (
@@ -255,7 +251,7 @@ export default function BillDelay() {
 
       <div className="bd-dim">
         <Figure label="histogram" name={nameFor('histogram')}>
-          <Histogram records={introduced} width={width} includeWaiting={includeWaiting} />
+          <Histogram records={introduced} width={width} includeWaiting={includeWaiting} unit={unit} />
           <div className="bd-strip">
             <label className="bd-slider">
               Bin width
@@ -270,25 +266,18 @@ export default function BillDelay() {
           </div>
         </Figure>
         <Figure label="share by month" name={nameFor('timeseries')}>
-          <MonthlyShare series={monthlySeries(unranged)} range={active} />
+          <MonthlyShare series={monthlySeries(unranged, unit)} range={active} unit={unit} />
         </Figure>
-        <Figure label="cumulative" name={nameFor(unit === 'bills' ? 'cumulative' : `cumulative-${unit}`)}>
-          {unit === 'bills'
-            ? <Cumulative series={cumulativeSeries(introduced)} keys={['withText', 'summarized']} labels={['with text', 'summarized']}
-                title={`${scope}: bills with text printed, and bills with a CRS summary. The gap is the backlog.`} yLabel="bills" />
-            : <Cumulative series={sizeSeries} keys={['sizeIssued', 'sizeSummarized']} labels={[`${unitWord} issued`, `${unitWord} summarized`]}
-                title={`${scope}: ${unitWord} of bill text issued, and ${unitWord} covered by a CRS summary.`} yLabel={unitWord}
-                note={[unmeasured ? `${fmt(unmeasured)} versions without parsed text.` : '', `${unitWord[0].toUpperCase()}${unitWord.slice(1)} of introduced text versions.`].filter(Boolean).join(' ')} />}
-          {unitOptions.length > 1 && (
-            <div className="bd-strip">
-              <label className="dash-filter">
-                <span className="dash-filter-label">Units</span>
-                <select value={unit} onChange={(e) => setCumUnit(e.target.value)}>
-                  {unitOptions.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-                </select>
-              </label>
-            </div>
-          )}
+        <Figure label="cumulative" name={nameFor('cumulative')}>
+          {sized
+            ? <Cumulative series={sizeSeries} keys={['sizeIssued', 'sizeSummarized']} labels={[`${unit} issued`, `${unit} summarized`]}
+                label={`${scope}: ${unit} of bill text issued, and ${unit} covered by a CRS summary.`}
+                title={<>{`${scope}: `}<U>{unit}</U>{' of bill text issued, and '}<U>{unit}</U>{' covered by a CRS summary.'}</>} yLabel={<U>{unit}</U>}
+                note={unmeasured ? `${fmt(unmeasured)} versions without parsed text are not counted.` : ''} />
+            : <Cumulative series={cumulativeSeries(introduced)} keys={['withText', 'summarized']} labels={['bills with text', 'bills summarized']}
+                label={`${scope}: bills with text printed, and bills with a CRS summary. The gap is the backlog.`}
+                title={<>{`${scope}: `}<U>bills</U>{' with text printed, and '}<U>bills</U>{' with a CRS summary. The gap is the backlog.'}</>}
+                yLabel={<U>bills</U>} />}
         </Figure>
 
         <section className="dash-card bd-list" aria-label="Longest lags">
@@ -299,7 +288,7 @@ export default function BillDelay() {
           {longest.length === 0 ? <p className="dash-status">No bills in this view.</p> : (
             <div className="dash-table-wrap">
               <table className="dash-table">
-                <thead><tr><th>Bill</th><th>Printed</th><th>Summary date</th><th className="num">Days</th><th className="num">{sizeHead}</th><th>Title</th></tr></thead>
+                <thead><tr><th>Bill</th><th>Printed</th><th>Summary date</th><th className="num">Days</th>{sized && <th className="num"><Unit cap /></th>}<th>Title</th></tr></thead>
                 <tbody>
                   {longest.map((r) => (
                     <tr key={`${r.congress}-${r.type}${r.number}-${r.text_date}`}>
@@ -307,7 +296,7 @@ export default function BillDelay() {
                       <td className="bd-nowrap">{r.text_date}</td>
                       <td className="bd-nowrap">{r.summary_date}</td>
                       <td className="num">{fmt(r.lag_days)}</td>
-                      <td className="num">{sizeCell(r)}</td>
+                      {sized && <td className="num">{sizeCell(r)}</td>}
                       <td className="bd-title">{r.title}</td>
                     </tr>
                   ))}
@@ -325,14 +314,14 @@ export default function BillDelay() {
           {waiting.length === 0 ? <p className="dash-status">No bills in this view.</p> : (
             <div className="dash-table-wrap">
               <table className="dash-table">
-                <thead><tr><th>Bill</th><th>Printed</th><th className="num">Days waiting</th><th className="num">{sizeHead}</th><th>Title</th></tr></thead>
+                <thead><tr><th>Bill</th><th>Printed</th><th className="num">Days waiting</th>{sized && <th className="num"><Unit cap /></th>}<th>Title</th></tr></thead>
                 <tbody>
                   {waiting.map((r) => (
                     <tr key={`${r.congress}-${r.type}${r.number}-${r.text_date}`}>
                       <td className="bd-nowrap"><a href={billUrl(r.congress, r.type, r.number)} target="_blank" rel="noopener">{billText(r)}</a></td>
                       <td className="bd-nowrap">{r.text_date}</td>
                       <td className="num">{fmt(r.days_waiting)}</td>
-                      <td className="num">{sizeCell(r)}</td>
+                      {sized && <td className="num">{sizeCell(r)}</td>}
                       <td className="bd-title">{r.title}</td>
                     </tr>
                   ))}

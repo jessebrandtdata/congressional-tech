@@ -228,3 +228,51 @@
     min-width: 0;
   }
 }
+
+/* the one counting switch: bills or a size measure; every number, chart and size column counts in the active one */
+.bd-units {
+  display: inline-flex;
+  align-self: flex-end;
+  border: 1px solid var(--ctdc-hairline-on-light);
+  border-radius: var(--ctdc-radius-sm);
+  overflow: hidden;
+  background: var(--ctdc-surface);
+}
+
+.bd-units button {
+  font-family: var(--ctdc-font-sans);
+  font-size: var(--ctdc-text-sm);
+  color: var(--ctdc-ink);
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--ctdc-hairline-on-light);
+  padding: var(--ctdc-space-2xs) var(--ctdc-space-sm);
+  cursor: pointer;
+  transition: background-color var(--ctdc-duration-fast) var(--ctdc-ease);
+}
+
+.bd-units button:first-child {
+  border-left: 0;
+}
+
+.bd-units button:hover {
+  background: rgba(16, 67, 120, 0.08);
+}
+
+.bd-units button:focus-visible {
+  outline: 2px solid var(--ctdc-primary);
+  outline-offset: -2px;
+}
+
+.bd-units button.is-active {
+  background: var(--ctdc-primary);
+  color: #fff;
+  font-weight: var(--ctdc-weight-semibold);
+}
+
+/* the unit's name wherever a number or chart is counted in it, in the switch's color */
+.bd-unit {
+  font-weight: 700;
+  color: var(--ctdc-primary);
+  fill: var(--ctdc-primary);
+}

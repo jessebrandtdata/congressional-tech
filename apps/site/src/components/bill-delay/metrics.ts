@@ -57,6 +57,53 @@ export const isSummarized = (r: DelayRecord): boolean => r.lag_days != null;
 /** The date the record's bill first had a summary; null if none. */
 export const firstSummaryDate = (r: DelayRecord): string | null => r.summary_date ?? null;
 
+/** What the page counts: 'bills', or a size measure (pages, characters, sections). */
+export type Unit = string;
+export const BILLS: Unit = 'bills';
+/** A record's weight in the unit: 1 in bills, else its size in that measure; null when it has no value (no parsed text). */
+export const weight = (r: DelayRecord, unit: Unit): number | null =>
+  unit === BILLS ? 1 : ((r[unit] as number | null | undefined) ?? null);
+
+/** Weighted median of [value, weight] pairs sorted by value: the first value at which the running weight reaches half
+ *  the total. With every weight 1 and an even count it takes the lower middle value, not the mean of the two. */
+export function weightedMedian(pairs: [number, number][]): number | null {
+  const total = pairs.reduce((s, [, w]) => s + w, 0);
+  if (total <= 0) return null;
+  let run = 0;
+  for (const [v, w] of pairs) { run += w; if (run >= total / 2) return v; }
+  return pairs[pairs.length - 1][0];
+}
+
+/** The header numbers counted in a unit. In bills they are headerMetrics' bill counts and lag statistics. In a size
+ *  measure each introduced version counts its size: total is the size of the text in view, summarized the size of
+ *  versions whose bill has a summary, waiting the size of versions whose bill has none, reported the size of
+ *  committee-reported versions; the lag mean and median weight each summarized version by its size (the average
+ *  character, say, waited that long), and max is the longest lag among versions with a size. Versions with no value
+ *  for the measure are left out of every number and counted in unmeasured. */
+export function unitMetrics(records: DelayRecord[], unit: Unit, reportedRecords: DelayRecord[] = records) {
+  if (unit === BILLS) {
+    const m = headerMetrics(records, null);
+    return { total: m.bills, summarized: m.summarized, waiting: m.waiting, reported: headerMetrics(reportedRecords, null).reported,
+      lagMean: m.lagMean, lagMedian: m.lagMedian, lagMax: m.lagMax, unmeasured: 0, versions: m.versions };
+  }
+  const summarizedBills = new Set(records.filter(isSummarized).map(billKey));
+  let total = 0, summarized = 0, waiting = 0, unmeasured = 0, lagSum = 0, lagMax: number | null = null;
+  const pairs: [number, number][] = [];
+  for (const r of records) {
+    const w = weight(r, unit);
+    if (w === null) { unmeasured += 1; continue; }
+    total += w;
+    if (r.lag_days != null) {
+      summarized += w; lagSum += w * r.lag_days; pairs.push([r.lag_days, w]);
+      if (lagMax === null || r.lag_days > lagMax) lagMax = r.lag_days;
+    } else if (r.stage !== null && !summarizedBills.has(billKey(r))) waiting += w;
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  const reported = reportedRecords.filter((r) => r.stage === 'reported').reduce((s, r) => s + (weight(r, unit) ?? 0), 0);
+  return { total, summarized, waiting, reported, lagMean: summarized ? lagSum / summarized : null, lagMedian: weightedMedian(pairs),
+    lagMax, unmeasured, versions: records.length };
+}
+
 export function median(sorted: number[]): number | null {
   const n = sorted.length;
   if (n === 0) return null;
@@ -94,13 +141,13 @@ export function histogramMax(bins: { count: number }[], waiting = 0): number {
 
 /** Fixed-width bins of lag_days from 0 to the largest lag in view; no open-ended bin. A negative lag (a summary
  *  dated before its printed date; a handful exist) is left out rather than folded into the first bin. */
-export function binLags(records: DelayRecord[], width: number): { from: number; to: number; count: number }[] {
-  const lags = records.filter((r) => r.lag_days !== null && r.lag_days >= 0).map((r) => r.lag_days as number);
+export function binLags(records: DelayRecord[], width: number, unit: Unit = BILLS): { from: number; to: number; count: number }[] {
+  const lags = records.filter((r) => r.lag_days !== null && r.lag_days >= 0 && weight(r, unit) !== null);
   if (lags.length === 0) return [];
   // a loop, not Math.max(...lags): spreading every Congress's lags as arguments overflows the call stack
-  const count = Math.floor(lags.reduce((m, v) => (v > m ? v : m), 0) / width) + 1;
+  const count = Math.floor(lags.reduce((m, r) => ((r.lag_days as number) > m ? (r.lag_days as number) : m), 0) / width) + 1;
   const bins = Array.from({ length: count }, (_, i) => ({ from: i * width, to: (i + 1) * width, count: 0 }));
-  for (const lag of lags) bins[Math.min(Math.max(0, Math.floor(lag / width)), count - 1)].count += 1;
+  for (const r of lags) bins[Math.min(Math.max(0, Math.floor((r.lag_days as number) / width)), count - 1)].count += weight(r, unit) as number;
   return bins;
 }
 
@@ -131,14 +178,16 @@ export function dateBounds(records: DelayRecord[]): { min: string | null; max: s
 }
 
 /** Per month of text_date: how many got a summary and how many wait. */
-export function monthlySeries(records: DelayRecord[]): { month: string; summarized: number; waiting: number }[] {
+export function monthlySeries(records: DelayRecord[], unit: Unit = BILLS): { month: string; summarized: number; waiting: number }[] {
   const byMonth = new Map<string, { summarized: number; waiting: number }>();
   for (const r of records) {
     if (r.stage === null) continue; // later editions never get a summary of their own
+    const w = weight(r, unit);
+    if (w === null) continue;
     const month = r.text_date.slice(0, 7);
     if (!byMonth.has(month)) byMonth.set(month, { summarized: 0, waiting: 0 });
     const m = byMonth.get(month)!;
-    if (isSummarized(r)) m.summarized += 1; else m.waiting += 1;
+    if (isSummarized(r)) m.summarized += w; else m.waiting += w;
   }
   return [...byMonth.keys()].sort().map((month) => ({ month, ...byMonth.get(month)! }));
 }
@@ -184,6 +233,11 @@ export function cumulativeSize(
 
 // Size measures, in the order the page offers them; pages is the proposal's (IV.2) and appears once the data carries it.
 export const MEASURES: [string, string][] = [['pages', 'Pages'], ['characters', 'Characters'], ['sections', 'Sections']];
+
+/** Unit options for the page's one counting switch: bills first, then each size measure the data has. */
+export function unitOptions(lists: string[][]): [string, string][] {
+  return [[BILLS, 'Bills'], ...measureOptions(lists)];
+}
 
 /** Size options for documents' measure lists ([[value, label], ...] in MEASURES order): every measure any document has. */
 export function measureOptions(lists: string[][]): [string, string][] {
