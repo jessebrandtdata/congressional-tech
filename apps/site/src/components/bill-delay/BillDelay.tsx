@@ -80,6 +80,7 @@ export default function BillDelay() {
   const [measure, setMeasure] = useState<string | null>(null);
   const [width, setWidth] = useState(30);
   const [includeWaiting, setIncludeWaiting] = useState(true);
+  const [cumUnit, setCumUnit] = useState('bills');
   const docs = useRef(new Map<string, CongressDoc>());
 
   useEffect(() => {
@@ -164,7 +165,11 @@ export default function BillDelay() {
     ? active.from && active.to ? `${dayName(active.from)} – ${dayName(active.to)}` : active.from ? `from ${dayName(active.from)}` : `to ${dayName(active.to!)}`
     : pooled ? 'All Congresses' : entry?.ended ? 'Whole Congress' : 'Congress to date';
   const nameFor = (kind: string) => exportName(kind, { congress: view.key, type, range }, view.asOf);
-  const sizeSeries = measure ? cumulativeSize(introduced, measure) : [];
+  // the cumulative chart counts bills or one size measure, picked on the chart; a measure this view lacks falls back to bills
+  const unitOptions: [string, string][] = [['bills', 'Bills'], ...measures];
+  const unit = unitOptions.some(([v]) => v === cumUnit) ? cumUnit : 'bills';
+  const unitWord = unit.toLowerCase();
+  const sizeSeries = unit === 'bills' ? [] : cumulativeSize(introduced, unit);
   const unmeasured = sizeSeries.length ? sizeSeries[sizeSeries.length - 1].versionsWithoutSize : 0;
   const billText = (r: DelayRecord) => billLabel(r.type, r.number) + (pooled ? ` (${ordinal(r.congress ?? '')})` : '');
   const sizeCell = (r: DelayRecord) => (measure === null || r[measure] == null ? '–' : fmt(Number(r[measure])));
@@ -267,17 +272,24 @@ export default function BillDelay() {
         <Figure label="share by month" name={nameFor('timeseries')}>
           <MonthlyShare series={monthlySeries(unranged)} range={active} />
         </Figure>
-        <Figure label="cumulative bills" name={nameFor('cumulative')}>
-          <Cumulative series={cumulativeSeries(introduced)} keys={['withText', 'summarized']} labels={['with text', 'summarized']}
-            title={`${scope}: bills with text printed, and bills with a CRS summary. The gap is the backlog.`} yLabel="bills" />
+        <Figure label="cumulative" name={nameFor(unit === 'bills' ? 'cumulative' : `cumulative-${unit}`)}>
+          {unit === 'bills'
+            ? <Cumulative series={cumulativeSeries(introduced)} keys={['withText', 'summarized']} labels={['with text', 'summarized']}
+                title={`${scope}: bills with text printed, and bills with a CRS summary. The gap is the backlog.`} yLabel="bills" />
+            : <Cumulative series={sizeSeries} keys={['sizeIssued', 'sizeSummarized']} labels={[`${unitWord} issued`, `${unitWord} summarized`]}
+                title={`${scope}: ${unitWord} of bill text issued, and ${unitWord} covered by a CRS summary.`} yLabel={unitWord}
+                note={[unmeasured ? `${fmt(unmeasured)} versions without parsed text.` : '', `${unitWord[0].toUpperCase()}${unitWord.slice(1)} of introduced text versions.`].filter(Boolean).join(' ')} />}
+          {unitOptions.length > 1 && (
+            <div className="bd-strip">
+              <label className="dash-filter">
+                <span className="dash-filter-label">Units</span>
+                <select value={unit} onChange={(e) => setCumUnit(e.target.value)}>
+                  {unitOptions.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
         </Figure>
-        {measure && (
-          <Figure label="cumulative size" name={nameFor('cumulative-pages')}>
-            <Cumulative series={sizeSeries} keys={['sizeIssued', 'sizeSummarized']} labels={[`${word} issued`, `${word} summarized`]}
-              title={`${scope}: ${word} of bill text issued, and ${word} covered by a CRS summary.`} yLabel={word}
-              note={[unmeasured ? `${fmt(unmeasured)} versions without parsed text.` : '', `${word[0].toUpperCase()}${word.slice(1)} of introduced text versions.`].filter(Boolean).join(' ')} />
-          </Figure>
-        )}
 
         <section className="dash-card bd-list" aria-label="Longest lags">
           <div className="bd-heading">
