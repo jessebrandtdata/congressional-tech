@@ -6,7 +6,7 @@ import {
   dateBounds, defaultCongress, exportName, filterRecords, longestLags, measureOptions, mergeCongresses, unitMetrics, unitOptions, BILLS,
   monthlySeries, oldestWaiting, ordinal, toCsv, typeOptions, type CongressEntry, type DateRange, type DelayRecord,
 } from './metrics.ts';
-import { Cumulative, Histogram, MonthlyShare, U } from './charts.tsx';
+import { Cumulative, Histogram, Monthly, U } from './charts.tsx';
 import { cardNumber, dayName, fmt } from './scales.ts';
 import { exportCsv, exportPng, exportSvg } from './export.ts';
 
@@ -265,8 +265,8 @@ export default function BillDelay() {
             </label>
           </div>
         </Figure>
-        <Figure label="share by month" name={nameFor('timeseries')}>
-          <MonthlyShare series={monthlySeries(unranged, unit)} range={active} unit={unit} />
+        <Figure label={`${unit} by month`} name={nameFor('timeseries')}>
+          <Monthly series={monthlySeries(unranged, unit)} range={active} unit={unit} />
         </Figure>
         <Figure label="cumulative" name={nameFor('cumulative')}>
           {sized

@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { BILLS, binLags, histogramMax, unitMetrics, type DateRange, type DelayRecord, type Unit } from './metrics.ts';
 import {
-  bandScale, dateTicks, fmt, fmtPercent, fmtPercent1, fmtShort, isoDay, linearScale, monthName, ruleLabels, stepArea, stepPath,
+  bandScale, dateTicks, fmt, fmtPercent1, fmtShort, isoDay, linearScale, monthName, ruleLabels, stepArea, stepPath,
 } from './scales.ts';
 
 // The site's coverage colors (the YouTube dashboard): "has it" is the primary blue, "missing it" is the gold.
@@ -119,36 +119,37 @@ export function Histogram({ records, width, includeWaiting, unit = BILLS }: { re
 }
 
 /** By month the text was printed: the share of that month's bills with a summary, the selected dates shaded. */
-export function MonthlyShare({ series, range, unit = BILLS }: { series: { month: string; summarized: number; waiting: number }[]; range: DateRange | null; unit?: Unit }) {
+/** Each month's bills (or size) by the month the text was printed, stacked: summarized below, still waiting above. */
+export function Monthly({ series, range, unit = BILLS }: { series: { month: string; summarized: number; waiting: number }[]; range: DateRange | null; unit?: Unit }) {
   if (series.length === 0) return null;
   const left = 76, right = 16, topY = 40, topH = 170, H = topY + topH + 60;
   const x = bandScale(series.map((s) => s.month), [left, W - right], 0.18);
-  const y = linearScale(1, [topY + topH, topY], 4, false);
+  const y = linearScale(Math.max(1, ...series.map((s) => s.summarized + s.waiting)), [topY + topH, topY], 4);
+  const yFormat = y.top >= 1e6 ? fmtShort : fmt;
   const inside = range ? series.filter((s) => (!range.from || s.month >= range.from.slice(0, 7)) && (!range.to || s.month <= range.to.slice(0, 7))) : [];
   const half = (x.step * x.padding) / 2;
   const showMonths = x.step >= 18;
   const yearEvery = Math.max(1, Math.ceil(32 / (x.step * 12)));
   const axisY = topY + topH + 14;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Share of ${unit} with a CRS summary, by month the text was printed`} className="bd-chart">
-      <Title>{'By month the text was printed: share of '}<U>{unit}</U>{' with a CRS summary.'}</Title>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${unit} with a CRS summary and still waiting, by month the text was printed`} className="bd-chart">
+      <Title>{'By month the text was printed: '}<U>{unit}</U>{' with a CRS summary and still waiting.'}</Title>
       {inside.length > 0 && (
         <rect x={x(inside[0].month) - half} y={topY} width={x(inside[inside.length - 1].month) + x.bandwidth + half - (x(inside[0].month) - half)}
           height={topH + 34} fill={MUTED} fillOpacity={0.15} />
       )}
-      <YAxis scale={y} left={left} format={fmtPercent} />
-      <YLabel y={topY + topH / 2}>{'Share of that month\'s '}<U>{unit}</U></YLabel>
+      <YAxis scale={y} left={left} format={yFormat} />
+      <YLabel y={topY + topH / 2}><U>{unit}</U></YLabel>
       <Legend x={W - right - 190} y={6} />
       {series.map((s, i) => {
-        const total = s.summarized + s.waiting || 1;
         const cx = x(s.month) + x.bandwidth / 2;
         const year = Number(s.month.slice(0, 4));
         const yearMark = (s.month.endsWith('-01') && year % yearEvery === 0) || (showMonths && i === 0);
         return (
           <g key={s.month}>
             <title>{`${s.month}: ${fmt(s.summarized)} ${unit} summarized, ${fmt(s.waiting)} waiting`}</title>
-            <rect x={x(s.month)} y={topY} width={x.bandwidth} height={y(1 - s.waiting / total) - topY} fill={GOLD} />
-            <rect x={x(s.month)} y={y(s.summarized / total)} width={x.bandwidth} height={topY + topH - y(s.summarized / total)} fill={BLUE} />
+            <rect x={x(s.month)} y={y(s.summarized + s.waiting)} width={x.bandwidth} height={y(s.summarized) - y(s.summarized + s.waiting)} fill={GOLD} />
+            <rect x={x(s.month)} y={y(s.summarized)} width={x.bandwidth} height={topY + topH - y(s.summarized)} fill={BLUE} />
             {showMonths && <text x={cx} y={axisY} textAnchor="middle" className="dash-axis-sub">{monthName(s.month)}</text>}
             {yearMark && <text x={cx} y={showMonths ? axisY + 12 : axisY + 6} textAnchor="middle" className="bd-chart-label bd-strong">{year}</text>}
           </g>
